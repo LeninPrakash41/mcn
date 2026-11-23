@@ -317,6 +317,18 @@ class MCNInterpreter:
             "rag":                 self._rag_operation,
             "ui":                  self._ui_operation,
 
+            # The Agentic Engineering Stack (agentic.py): harness, loop, graph, SDLC
+            "harness":             self._stack_harness,
+            "loop":                self._stack_loop,
+            "graph":               self._stack_graph,
+            "graph_run":           self._stack_graph_run,
+            "graph_resume":        self._stack_graph_resume,
+            "agent_eval":          self._stack_eval,
+            "stack_check":         self._stack_check,
+            "agent_runs":          self._stack_runs,
+            "agent_trace":         self._stack_trace,
+            "agent_metrics":       self._stack_metrics,
+
             # Agent Toolkit Primitives for AI Coding Agents
             "agent_verify":        self._agent_verify,
             "agent_repair":        self._agent_repair,
@@ -405,6 +417,55 @@ class MCNInterpreter:
         from .evaluator import CURRENT
         caller = getattr(CURRENT, "evaluator", None) or self._evaluator
         return run_agent(prompt, options, caller.functions)
+
+    # ── The Agentic Engineering Stack ──────────────────────────────────────────
+
+    def _program_functions(self) -> dict:
+        from .evaluator import CURRENT
+        caller = getattr(CURRENT, "evaluator", None) or self._evaluator
+        return caller.functions
+
+    def _stack_harness(self, spec: Any) -> Any:
+        """harness({model, context, tools, permissions, guardrails}) — see agentic.py."""
+        from .agentic import harness
+        return harness(spec)
+
+    def _stack_loop(self, target: Any, input_value: Any = None, options: Any = None) -> Any:
+        """loop(harness_or_function, input, {plan, validate, max_attempts, max_seconds, until})."""
+        from .agentic import loop
+        return loop(target, input_value, options, self._program_functions())
+
+    def _stack_graph(self, spec: Any) -> Any:
+        from .agentic import graph
+        return graph(spec)
+
+    def _stack_graph_run(self, g: Any, input_value: Any = None, options: Any = None) -> Any:
+        from .agentic import graph_run
+        return graph_run(g, input_value, options, self._program_functions())
+
+    def _stack_graph_resume(self, run_id: Any, decision: Any = True) -> Any:
+        from .agentic import graph_resume
+        return graph_resume(run_id, decision)
+
+    def _stack_eval(self, target: Any, cases: Any = None, options: Any = None) -> Any:
+        from .agentic import agent_eval
+        return agent_eval(target, cases, options, self._program_functions())
+
+    def _stack_check(self, target: Any) -> Any:
+        from .agentic import stack_check
+        return stack_check(target)
+
+    def _stack_runs(self, limit: Any = 20) -> Any:
+        from .agentic import agent_runs
+        return agent_runs(limit)
+
+    def _stack_trace(self, run_id: Any) -> Any:
+        from .agentic import agent_trace
+        return agent_trace(run_id)
+
+    def _stack_metrics(self) -> Any:
+        from .agentic import agent_metrics
+        return agent_metrics()
 
     def _create_task(self, name: str, func: Any, *args: Any) -> str:
         if not callable(func):

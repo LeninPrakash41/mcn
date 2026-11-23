@@ -2058,7 +2058,7 @@ class _MCNCta extends StatelessWidget {
     final tap = onPressed == null ? null : () { HapticFeedback.lightImpact(); onPressed!(); };
     final shape = WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)));
     const pad = WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 22, vertical: 14));
-    final text = Text(mcnStr(label), style: const TextStyle(fontWeight: FontWeight.w700));
+    final text = Text(mcnStr(label), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700));
     final Widget b = switch (variant) {
       'outline' => OutlinedButton(onPressed: tap ?? () {}, style: ButtonStyle(shape: shape, padding: pad), child: text),
       'light' => FilledButton(onPressed: tap ?? () {}, style: ButtonStyle(shape: shape, padding: pad,
@@ -2103,13 +2103,15 @@ class MCNNavbar extends StatelessWidget {
       Container(width: 34, height: 34, decoration: BoxDecoration(color: scheme.primary, borderRadius: BorderRadius.circular(10)),
           child: Icon(mcnIcon(logo ?? 'sparkles'), size: 18, color: scheme.onPrimary)),
       const SizedBox(width: 10),
-      Expanded(child: Text(mcnStr(title), style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
+      Expanded(child: Text(mcnStr(title), maxLines: 1, overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
       if (items.isNotEmpty) PopupMenuButton<String>(
         icon: const Icon(LucideIcons.menu, size: 22),
         onSelected: (l) => mcnFollow(l.startsWith('#') ? l : '#${_slug(l)}'),
         itemBuilder: (_) => [for (final l in items) PopupMenuItem(value: mcnStr(l), child: Text(mcnStr(l).replaceFirst('#', '')))],
       ),
-      if (cta != null) _MCNCta(cta, onPressed: _act(onCta, ctaLink)),
+      // On a narrow phone the button gives way (its label shortens) instead of overflowing
+      if (cta != null) Flexible(child: _MCNCta(cta, onPressed: _act(onCta, ctaLink))),
     ]);
   }
 }

@@ -857,6 +857,19 @@ class UICompiler:
             test_path = src / "test" / "screens.test.tsx"
             test_path.write_text(self._gen_screens_test(components))
             written.append(test_path)
+            # The default test process: screen flows (Vitest), end to end (Playwright), the plan
+            from . import ui_testing
+            model = ui_testing.analyze(evaluator, dict(_ENDPOINT_PARAMS))
+            (self.out / "e2e").mkdir(parents=True, exist_ok=True)
+            generated = {
+                src / "test" / "flows.test.tsx": ui_testing.react_flow_tests(model),
+                self.out / "e2e" / "app.spec.ts": ui_testing.playwright_spec(model),
+                self.out / "playwright.config.ts": ui_testing.PLAYWRIGHT_CONFIG,
+                self.out / "TEST_PLAN.md": ui_testing.plan_markdown(model, ui_testing.cases(model)),
+            }
+            for path, text in generated.items():
+                path.write_text(text)
+                written.append(path)
 
         # 2. Generate API service layer
         api_path = src / "services" / "api.ts"
@@ -1556,8 +1569,15 @@ class UICompiler:
             bind_attr  = next((a for a in el.attrs if a.key == "bind"), None)
             if label_attr:
                 label_text = _expr_to_ts(label_attr.value)
+                # The label names its input (screen readers, getByLabelText): ids are per screen
+                field_name = _expr_to_ts(bind_attr.value) if bind_attr else tag
+                comp_name = self._current_comp.name if self._current_comp else "field"
+                input_id = next((_expr_to_ts(a.value).strip('"') for a in el.attrs if a.key == "id"),
+                                f"{comp_name}-{field_name}".lower())
+                if not any(a.key == "id" for a in el.attrs):
+                    props = f'id="{input_id}" {props}'.strip()
                 lines.append(f'{pad}<div className="space-y-1">')
-                lines.append(f'{pad}  <Label htmlFor="{_expr_to_ts(bind_attr.value) if bind_attr else tag}">'
+                lines.append(f'{pad}  <Label htmlFor="{input_id}">'
                              f'{{{label_text}}}</Label>')
                 lines.append(f'{pad}  <Input {props} />')
                 lines.append(f'{pad}</div>')
@@ -2832,6 +2852,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
                 "lint":    "eslint .",
                 "format":  "prettier --write .",
                 "test":    "vitest run",
+                "test:e2e": "playwright test",
             },
             # Everything else (components, charts, icons, toasts, routing) is the
             # MCN UI kit, copied into src/ — so React is the only dependency
@@ -2841,6 +2862,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
             },
             "devDependencies": {
                 "@eslint/js":          "^9.13.0",
+                "@playwright/test":    "^1.48.2",
                 "@testing-library/jest-dom": "^6.6.2",
                 "@testing-library/react": "^16.0.1",
                 "@types/react":        "^18.3.0",
@@ -2938,6 +2960,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    exclude: ["**/node_modules/**", "**/dist/**", "e2e/**"],
   },
 })
 '''

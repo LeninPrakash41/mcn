@@ -29,6 +29,7 @@
       "guide/ui",
       "guide/ai",
       "guide/ai-agents",
+      "guide/agentic-stack",
       "guide/phone-calls",
       "guide/tasks-events-iot",
       "guide/iot",

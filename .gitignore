@@ -16,6 +16,9 @@ downloads/
 eggs/
 .eggs/
 lib/
+# The UI kits' sources are named lib/ by convention (Dart, shadcn) and must ship
+!mcn/ui-kit/react/src/lib/
+!mcn/ui-kit/flutter/lib/
 lib64/
 parts/
 sdist/

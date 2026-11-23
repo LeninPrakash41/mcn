@@ -84,6 +84,20 @@ module billing
     var label    = classify(text, ["cat1", "cat2", "cat3"]) // returns one label
     var data     = extract(text, ModelName)                  // structured extraction
 
+## Reliable agents (the Agentic Engineering Stack; use when the app has an AI agent that calls tools)
+var support = harness({model: {name: "claude-opus-5-5", fallback: ["claude-sonnet-5-5"]},
+    context: {system: "You are the support agent.", facts: ["Refunds within 30 days"]},
+    tools: ["lookup_order", "refund_order"],
+    permissions: {ask: ["refund_order"], limits: {refund_order: 1}},   // anything that changes money or data: ask
+    guardrails: {block_input: ["ignore previous instructions"], redact: ["email", "card"]}})
+
+    endpoint answer(question: str)
+        var r = loop(support, question, {validate: {min_length: 10}, max_attempts: 3, max_seconds: 30})
+        return {success: r.ok, reply: r.reply, needs_approval: r.needs_approval}
+// graph({start, nodes: {name: {run|agent+prompt|loop|parallel|human|route, next, on_error, retries}}}),
+// graph_run(g, input) → {status: done|waiting|rejected|failed, gate, run_id}; graph_resume(run_id, true)
+// agent_eval(target, [{input, expect}], {min_pass: 0.9}) in a test block; agent_metrics() for a health endpoint
+
 ## Analytics & Reporting (use analytics)
 use analytics
 

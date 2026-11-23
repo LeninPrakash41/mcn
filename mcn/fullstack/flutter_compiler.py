@@ -233,6 +233,19 @@ class FlutterCompiler:
         test_file.parent.mkdir(parents=True, exist_ok=True)
         test_file.write_text(self._screens_test(project_name, components), encoding="utf-8")
         written.append(test_file)
+        # The default test process: screen flows, then the real app on a device
+        from mcn.core_engine import ui_testing
+        package = project_name.lower().replace(" ", "_").replace("-", "_")
+        model = ui_testing.analyze(evaluator, self.endpoints)
+        (out / "integration_test").mkdir(parents=True, exist_ok=True)
+        for path, text in {
+            out / "test" / "flows_test.dart": ui_testing.flutter_flow_tests(model, package),
+            out / "integration_test" / "app_test.dart": ui_testing.flutter_integration_test(model, package),
+            out / "TEST_PLAN.md": ui_testing.plan_markdown(model, ui_testing.cases(model)),
+        }.items():
+            path.write_text(text, encoding="utf-8")
+            written.append(path)
+        _add_integration_test(out / "pubspec.yaml")
         _dart_format(out)
         # Old pages from the manifest generator would no longer compile against this app
         old_pages = lib / "pages"
@@ -828,6 +841,16 @@ def _add_ui_packages(pubspec: Path) -> None:
     text = re.sub(r"sdk: '>=[^']*'", "sdk: '>=3.6.2 <4.0.0'", text, count=1)
     deps = "".join(f"  {name}: {version}\n" for name, version in UI_PACKAGES.items() if f"{name}:" not in text)
     text = text.replace("  http: ^1.1.0\n", "  http: ^1.1.0\n" + deps, 1)
+    pubspec.write_text(text, encoding="utf-8")
+
+
+def _add_integration_test(pubspec: Path) -> None:
+    """integration_test (part of the Flutter SDK) runs the generated on-device test."""
+    text = pubspec.read_text(encoding="utf-8")
+    if "integration_test:" in text:
+        return
+    text = text.replace("  flutter_test:\n    sdk: flutter\n",
+                        "  flutter_test:\n    sdk: flutter\n  integration_test:\n    sdk: flutter\n", 1)
     pubspec.write_text(text, encoding="utf-8")
 
 

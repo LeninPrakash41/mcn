@@ -25,6 +25,8 @@ Every command is a subcommand of `mcn`. Run `mcn <command> --help` for the full 
 | Command | What it does |
 |---|---|
 | `mcn test <file or folder> [-v]` | Run `test` blocks. Exit code 1 if any fail |
+| `mcn test .` | In a project: the backend's `test` blocks, then the UI contract (every UI call is a real endpoint, forms and fields are wired and labelled). See [testing](#/guide/testing) |
+| `mcn testplan [project] [--out DIR]` | Write the default web and phone test cases, manual checklists and release gate to `tests/TEST_PLAN.md` and `tests/test-cases.json` |
 | `mcn check <file>` | Syntax errors, never-defined names and type problems, without running |
 | `mcn check --json <file>` | The same as JSON: `{"file", "diagnostics": [{kind, message, line, col, length, hint, severity}]}` |
 | `mcn check --strict <file>` | Treat warnings as errors, and require a type on every endpoint parameter |
@@ -75,6 +77,10 @@ Every command is a subcommand of `mcn`. Run `mcn <command> --help` for the full 
 | `mcn iot firmware esp32 [--out DIR]` | Write the WiFi + MQTT sketch for ESP32 (`driver: "mqtt"`) |
 | `mcn iot ports` | List boards plugged in over USB |
 | `mcn iot service <file> [--serve] [--port]` | Write a systemd unit that starts the app when a Raspberry Pi boots |
+| `mcn stack runs [--limit N] [--json]` | The latest agent runs (loops, graphs, evals) with status, attempts and time. See [the Agentic Engineering Stack](#/guide/agentic-stack) |
+| `mcn stack trace <run_id>` | Every step of one run: plan, model calls and fallbacks, tools, permissions, guardrails, gates |
+| `mcn stack metrics` | Success rate, retries, tool errors, guardrail blocks and model fallbacks |
+| `mcn stack check <file> [--min-score N]` | Score each harness and graph a file defines against the stack; exit code 1 below the score (for CI) |
 
 See [IoT and hardware](#/guide/iot).
 

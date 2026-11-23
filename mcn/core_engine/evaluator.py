@@ -571,6 +571,7 @@ class Evaluator:
         # Parameter names, for tools that describe MCN functions (agent_run)
         user_func.mcn_params = list(params)
         user_func.mcn_required = [p for p in params if p not in defaults]
+        user_func.mcn_name = name
         env.define(name, user_func)
         self.functions[name] = user_func
 

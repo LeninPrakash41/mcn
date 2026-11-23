@@ -1056,6 +1056,8 @@ def main():
     # IoT hardware tools
     from .iot_cli import add_parser as _add_iot_parser
     _add_iot_parser(subparsers)
+    from .stack_cli import add_parser as _add_stack_parser
+    _add_stack_parser(subparsers)
 
     # Audit command
     audit_parser = subparsers.add_parser(
@@ -1076,6 +1078,12 @@ def main():
     test_parser.add_argument(
         "--verbose", "-v", action="store_true", help="Verbose output"
     )
+
+    testplan_parser = subparsers.add_parser(
+        "testplan", help="Write the default web and mobile test cases to tests/TEST_PLAN.md and tests/test-cases.json"
+    )
+    testplan_parser.add_argument("path", nargs="?", default=".", help="Project folder or ui/app.mcn (default: here)")
+    testplan_parser.add_argument("--out", help="Folder to write into (default: the project's tests/)")
 
     # Fmt command
     fmt_parser = subparsers.add_parser(
@@ -1348,7 +1356,14 @@ def main():
             from .test_runner import run_tests
         except ImportError:
             from test_runner import run_tests
-        return run_tests(args.path, verbose=getattr(args, "verbose", False))
+        code = run_tests(args.path, verbose=getattr(args, "verbose", False))
+        # A project (or its ui/app.mcn): also check the UI against the backend
+        from .ui_testing import check_ui
+        return check_ui(args.path) or code
+
+    elif args.command == "testplan":
+        from .ui_testing import write_plan
+        return write_plan(args.path, getattr(args, "out", None))
 
     elif args.command == "fmt":
         try:
@@ -1365,6 +1380,10 @@ def main():
     elif args.command == "iot":
         from .iot_cli import main as iot_main
         return iot_main(args)
+
+    elif args.command == "stack":
+        from .stack_cli import main as stack_main
+        return stack_main(args)
 
     elif args.command == "audit":
         from .security_audit import audit_path

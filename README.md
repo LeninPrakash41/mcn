@@ -710,7 +710,11 @@ test "null safety"
 ```bash
 mcn test script.mcn
 mcn test tests/ --verbose
+mcn test .                  # in a project: backend tests, then the UI contract
+mcn testplan                # the default web and mobile test cases → tests/TEST_PLAN.md
 ```
+
+**Web and mobile apps get a default test process.** From `ui/app.mcn`, `mcn test .` checks the UI contract (every call is a real endpoint with the right arguments, forms and buttons have handlers, fields are bound and labelled). `mcn build` writes Vitest tests for every screen (loading, load errors with Retry, form submits, failures, buttons, accessible names) and Playwright end-to-end tests for a desktop and a phone browser; the Flutter build writes widget tests (forms and buttons while offline, small phones with large text, dark mode) and an on-device integration test. `mcn testplan` writes the same cases, with manual checklists and a release gate, to `TEST_PLAN.md`. See [testing](website/docs/pages/guide/testing.md).
 
 ---
 
@@ -752,6 +756,31 @@ agent researcher
 
 var result = researcher.analyze("MCN competitive landscape")
 ```
+
+### The Agentic Engineering Stack
+
+Reliable systems of agents and people, in five layers: **Model** (fallbacks, effort), **Harness** (context, tools, permissions, guardrails), **Loop** (plan, execute, retry, validate, stop), **Graph** (routing, parallelism, human gates) and **Agentic SDLC** (evals that gate delivery, readiness scores, runs, traces and metrics).
+
+```mcn
+function lookup_order(order_id)
+    return {id: order_id, status: "damaged"}
+
+function refund_order(order_id)
+    return {refunded: order_id}
+
+var support = harness({
+    model: {name: "claude-opus-5-5", fallback: ["claude-sonnet-5-5"]},
+    context: {system: "You are Acme's support agent.", facts: ["Refunds within 30 days"]},
+    tools: ["lookup_order", "refund_order"],
+    permissions: {ask: ["refund_order"], limits: {refund_order: 1}},
+    guardrails: {block_input: ["ignore previous instructions"], redact: ["email", "card"]}
+})
+
+var result = loop(support, "Order 42 arrived broken", {plan: true, validate: {min_length: 20}, max_attempts: 3, max_seconds: 30})
+log(result.stopped_by)
+```
+
+`graph({nodes})` connects functions, agents, loops, parallel branches and `human` approval gates (`graph_run` pauses with `status: "waiting"`, `graph_resume` continues). `agent_eval()` in a `test` block gates releases on quality, `stack_check()` and `mcn stack check --min-score 90` score readiness, and `mcn stack runs | trace | metrics` show what agents did. See [the Agentic Engineering Stack](website/docs/pages/guide/agentic-stack.md).
 
 ## IoT & Hardware
 
