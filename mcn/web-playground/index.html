@@ -353,6 +353,7 @@
       <div class="panel-tab" data-panel="db-explorer" id="tab-db-explorer" onclick="switchPanel('db-explorer', this)">Database</div>
       <div class="panel-tab" data-panel="connect" id="tab-connect" onclick="switchPanel('connect', this)" title="Connect Google Sheets, HubSpot, databases, Slack and more">Connect</div>
       <div class="panel-tab" data-panel="iot-simulator" id="tab-iot-simulator" onclick="switchPanel('iot-simulator', this)">IoT</div>
+      <div class="panel-tab" data-panel="agents" id="tab-agents" onclick="switchPanel('agents', this)" title="Agent runs, traces, health, and steps waiting for your approval">Agent runs <span id="agents-badge" class="ag-badge" hidden></span></div>
       <div class="panel-tab" data-panel="ai-inspector" id="tab-ai-inspector" onclick="switchPanel('ai-inspector', this)">AI calls</div>
       <div class="panel-tab" data-panel="output" id="tab-output" onclick="switchPanel('output', this)">Terminal</div>
       <div class="panel-tab" data-panel="files" id="tab-files" onclick="switchPanel('files', this)">Build</div>
@@ -527,6 +528,11 @@
       </div>
 
       <!-- AI & RAG Inspector Panel -->
+      <div class="panel-section pane" id="panel-agents">
+        <div class="pane-head"><div class="pane-head-text"><div class="pane-title">Agent runs</div><div class="pane-sub">What your loops, graphs and evals did, how healthy they are, and the steps waiting for a person to approve.</div></div><div class="pane-actions"><button class="btn btn-sm" onclick="refreshAgents()">Refresh</button></div></div>
+        <div id="agents-body" class="ag-body"></div>
+      </div>
+
       <div class="panel-section pane" id="panel-ai-inspector">
         <div class="pane-head"><div class="pane-head-text"><div class="pane-title">AI calls</div><div class="pane-sub">Every ai(), classify(), extract(), embed() and rag() call your code made, with its prompt, reply and timing.</div></div><div class="pane-actions"><button class="btn btn-sm" onclick="refreshAIInspector()">Refresh</button></div></div>
         
@@ -945,6 +951,7 @@
 <script src="/static/js/lab.js"></script>
 <script src="/static/js/design.js"></script>
 <script src="/static/js/connect.js"></script>
+<script src="/static/js/agents.js"></script>
 <script src="/static/js/community.js"></script>
 </body>
 </html>

@@ -44,8 +44,8 @@ var support = harness({
 |---|---|
 | `model` | `name`, `fallback` (tried in order when the provider fails), `effort`, `max_steps` (tool round trips, default 8) |
 | `context` | `system`, `facts` (a list the agent can rely on), `load` (a function of the input that returns more context, e.g. a RAG search), `history`, `max_chars` |
-| `tools` | The MCN functions the agent may call (names, or `{name, description}`) |
-| `permissions` | `allow`, `ask` (a person approves each call), `deny` (never offered, refused if called), `limits` (calls per run), `approver` (a function `(tool, args)` that decides automatically, e.g. small refunds), `default` for unlisted tools |
+| `tools` | The MCN functions the agent may call (names, or `{name, description, risky}`; `risky: true` or `false` overrides the guess from the name) |
+| `permissions` | `allow`, `ask` (a person approves each call), `deny` (never offered, refused if called), `limits` (calls per run), `approver` (a function `(tool, args)` that decides automatically, e.g. small refunds), `default` for unlisted tools, `risky` (tools that change money, data or the outside world, for `stack_check`) |
 | `guardrails` | `block_input`, `block_output` (words or patterns), `redact` (`email`, `phone`, `card`, `ssn`, `ip`, `secret`, or your own pattern), `max_input_chars`, `max_output_chars`, `json` (parse the answer), `check_input`, `check_output` (your functions) |
 | `run` | A function that stands in for the model, for tests or for non-AI steps |
 
@@ -81,7 +81,7 @@ log(result.tool_calls)
 
 ## Graph: routing, parallelism and human gates
 
-A graph connects steps. Each node does one thing: `run` a function, call an `agent` (a harness with a `prompt`), `loop`, run branches in `parallel`, or wait for a `human`. A node with only `route` and `next` is a router that passes its input on.
+A graph connects steps. Each node does one thing: `run` a function, call an `agent` (a harness with a `prompt`), `loop`, run branches in `parallel`, or wait for a `human`. A node with only `route` and `next` is a router that passes its input on. Mark a node `risky: true` when it changes money, data or the outside world and its name doesn't say so.
 
 ```mcn
 function classify(ticket)
@@ -123,7 +123,8 @@ log(finished.path)         // ["triage", "research", "draft", "approve", "send"]
 
 - **Routing**: `next` is a node name, or a map from a label to a node (`default` catches the rest). The label comes from the `route` function, or the output itself, or its `route`/`label`/`status` field.
 - **Parallelism**: `parallel` runs nodes or functions at the same time and returns a map of their results; `join` merges them.
-- **Human gates**: the run pauses and returns `status: "waiting"` with the gate. Show it in your app, then call `graph_resume(run_id, true)`, `false`, or `{approve, value, by}` (`value` replaces the data, e.g. an edited reply). A rejected gate goes to `on_reject`, or ends the run. `approver` on a gate decides automatically. Waiting runs live in the running service, so resume them from an endpoint of the same service.
+- **Human gates**: the run pauses and returns `status: "waiting"` with the gate. Show it in your app, then call `graph_resume(run_id, true)`, `false`, or `{approve, value, by}` (`value` replaces the data, e.g. an edited reply). A rejected gate goes to `on_reject`, or ends the run. `approver` on a gate decides automatically. `agent_waiting()` lists every gate waiting for a decision, for an approvals page in your app.
+- **Restarts**: a waiting run is also saved to disk (`~/.mcn/agentic/waiting/`), so a restart, a deploy or a second worker on the same disk doesn't lose it. `graph_resume` reads it back and carries on with the graph of the same `name` that the program defined again when it started; give graphs a `name` and define them at the top level. Each gate is answered once, even with two workers. Data saved this way is the node's input and outputs so far, as JSON.
 - **Failures**: `retries` runs a node again; `on_error` goes to another node with `{error, input}`; `max_steps` (default 50) stops cycles.
 
 Every node function receives `(input, state)`: the previous node's output and a map of every node's output so far, with the graph's input in `state.input`. Agent prompts can use `{input}` and `{node_name}`.
@@ -142,7 +143,7 @@ test "support agent passes its evals"
     assert report.ok
 ```
 
-**Readiness.** `stack_check()` scores a harness, a graph, or `{harness, graph, loop, evals}` against the stack and says what's missing: a fallback model, a system prompt, risky tools (delete, refund, pay, send…) without approval or limits, input and output guardrails, validation and a time budget, a human gate before risky steps, error routes, passing evals.
+**Readiness.** `stack_check()` scores a harness, a graph, or `{harness, graph, loop, evals}` against the stack and says what's missing: a fallback model, a system prompt, risky tools (marked `risky`, or named like delete, refund, pay, send…) without approval or limits, input and output guardrails, validation and a time budget, a human gate before risky steps, error routes, passing evals.
 
 ```bash
 mcn stack check backend/main.mcn --min-score 90    # fails CI below 90
@@ -174,6 +175,8 @@ graph support_flow — done in 1840 ms  (run 3f9c2a1b7d0e)
 ```
 
 Runs are kept in `~/.mcn/logs/agentic_runs.jsonl` (set `MCN_HOME` to move it). `agent_metrics()` in an endpoint is a ready-made health check for a dashboard.
+
+**In Studio**, the **Agent runs** tab shows the same: steps waiting for a person, with **Approve** and **Reject**; health (success rate, attempts, time, tool errors, guardrail blocks, fallbacks); and every run, which opens to its trace. A badge on the tab counts the waiting steps. After Studio restarts, press **Run** once so your program defines its graphs again, then approve. On hosted Studio the tab is off, since runs would be shared with other people.
 
 ## A checklist for reliable agent systems
 

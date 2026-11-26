@@ -90,6 +90,19 @@ class Run:
         with _RUNS_LOCK:
             _RUNS.append(self)
 
+    @classmethod
+    def restore(cls, saved: dict) -> "Run":
+        """Bring back a run that was waiting at a gate when the service stopped."""
+        run = cls.__new__(cls)
+        run.id, run.kind, run.name = saved["id"], saved.get("kind", "graph"), saved.get("name", "graph")
+        run.parent, run.started = saved.get("parent"), float(saved.get("started_at") or time.time())
+        run.spans, run.status, run.summary = list(saved.get("spans") or []), "running", {}
+        run.tool_counts, run.approvals, run.pending = {}, dict(saved.get("approvals") or {}), []
+        run._lock = threading.Lock()
+        with _RUNS_LOCK:
+            _RUNS.append(run)
+        return run
+
     def span(self, type_: str, name: str, ok: bool = True, started: Optional[float] = None, **detail) -> dict:
         entry = {"type": type_, "name": name, "ok": ok,
                  "at": round((started or time.time()) - self.started, 3),
@@ -216,8 +229,20 @@ def harness(spec: Any) -> dict:
     }
 
     perms = spec.get("permissions") or {}
-    tools = [t if isinstance(t, (str, dict)) else str(t) for t in _as_list(spec.get("tools"))]
+    tools, risk = [], {}
+    for t in _as_list(spec.get("tools")):
+        if isinstance(t, dict):
+            if not t.get("name"):
+                raise ValueError("a tool written as a map needs a name: {name: \"refund_order\", risky: true}")
+            if "risky" in t:                       # an explicit mark beats the name heuristic
+                risk[str(t["name"])] = bool(t["risky"])
+            t = {k: v for k, v in t.items() if k != "risky"}
+        tools.append(t if isinstance(t, (str, dict)) else str(t))
     tool_names = [t["name"] if isinstance(t, dict) else t for t in tools]
+    for name in _as_list(perms.get("risky")):      # permissions.risky: ["nuke_rows"] marks them too
+        if str(name) not in tool_names:
+            raise ValueError(f"permissions.risky names '{name}', which isn't in tools")
+        risk[str(name)] = True
     limits = perms.get("limits") or {}
     permissions = {
         "allow": [str(t) for t in _as_list(perms.get("allow"))],
@@ -248,7 +273,7 @@ def harness(spec: Any) -> dict:
 
     return {"_kind": "harness", "name": str(spec.get("name") or "agent"), "model": model,
             "context": context, "tools": tools, "permissions": permissions,
-            "guardrails": guardrails, "run": spec.get("run")}
+            "guardrails": guardrails, "run": spec.get("run"), "risk": risk}
 
 
 _REDACTIONS = {
@@ -398,6 +423,13 @@ def _py_params(fn: Callable) -> List[str]:
                 if prm.kind in (prm.POSITIONAL_ONLY, prm.POSITIONAL_OR_KEYWORD)]
     except (TypeError, ValueError):
         return []
+
+
+def is_risky(name: str, marks: Optional[Dict[str, bool]] = None) -> bool:
+    """A tool is risky when it's marked so, or (unmarked) when its name says it changes things."""
+    if marks and name in marks:
+        return marks[name]
+    return bool(RISKY.search(name))
 
 
 def _tool_names(h: dict) -> List[str]:
@@ -655,12 +687,76 @@ def loop(target: Any, input_value: Any, options: Any, functions: Dict[str, Calla
 
 _NODE_ACTIONS = ("run", "agent", "loop", "parallel", "human")
 _NODE_KEYS = set(_NODE_ACTIONS) | {"next", "route", "prompt", "options", "on_reject", "on_error",
-                                   "approver", "show", "join", "retries"}
+                                   "approver", "show", "join", "retries", "risky"}
 _PAUSED: Dict[str, dict] = {}
+_GRAPHS: Dict[str, dict] = {}          # graph name → the latest graph() of that name, to resume saved runs
+_GRAPH_FUNCS: Dict[str, Dict[str, Callable]] = {}   # graph name → the functions of the program that defined it
 END = "end"
 
 
-def graph(spec: Any) -> dict:
+# Waiting runs are also saved to disk, so a restart or a second worker can resume them. What's saved
+# is data only (node, value, state, path, trace); the graph and its functions come from the program,
+# which defines the graph again when it starts.
+
+def _waiting_dir():
+    from .paths import mcn_home
+    return mcn_home("agentic", "waiting")
+
+
+def _waiting_file(run_id: str):
+    if not re.fullmatch(r"[0-9a-f]{6,32}", str(run_id)):
+        raise ValueError(f"'{run_id}' isn't a run id")
+    return _waiting_dir() / f"{run_id}.json"
+
+
+def _deep_jsonable(value: Any) -> Any:
+    return json.loads(json.dumps(value, default=str))
+
+
+def _save_waiting(g: dict, run: "Run", node: str, value: Any, state: dict, path: List[str], gate: dict) -> None:
+    data = {"version": 1, "id": run.id, "kind": run.kind, "name": run.name, "parent": run.parent,
+            "graph": g["name"], "node": node, "value": value, "state": state, "path": path,
+            "gate": gate, "approvals": run.approvals, "spans": run.spans, "started_at": run.started,
+            "saved": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    try:
+        target = _waiting_file(run.id)
+        tmp = target.with_suffix(".tmp")
+        tmp.write_text(json.dumps(_deep_jsonable(data)), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        pass                                       # the run still waits in memory
+
+
+def _claim_waiting(run_id: str) -> Optional[dict]:
+    """Take a saved waiting run off disk. Only one caller wins, so a gate is never answered twice."""
+    target = _waiting_file(run_id)
+    claimed = target.with_suffix(f".{uuid.uuid4().hex[:6]}.claimed")
+    try:
+        os.replace(target, claimed)
+    except OSError:
+        return None
+    try:
+        return json.loads(claimed.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    finally:
+        try:
+            claimed.unlink()
+        except OSError:
+            pass
+
+
+def _saved_waiting() -> List[dict]:
+    out = []
+    for f in sorted(_waiting_dir().glob("*.json")):
+        try:
+            out.append(json.loads(f.read_text(encoding="utf-8")))
+        except (OSError, json.JSONDecodeError):
+            pass
+    return out
+
+
+def graph(spec: Any, functions: Optional[Dict[str, Callable]] = None) -> dict:
     """Declare a graph of steps: functions, agents, loops, parallel branches and human gates."""
     if not isinstance(spec, dict) or not isinstance(spec.get("nodes"), dict) or not spec["nodes"]:
         raise ValueError("graph() takes a map with nodes: graph({start: \"first\", nodes: {first: {run: \"fn\"}}})")
@@ -691,8 +787,12 @@ def graph(spec: Any) -> dict:
             for branch in _as_list(node["parallel"]):
                 if isinstance(branch, str) and branch not in nodes and not branch.isidentifier():
                     raise ValueError(f"parallel branch '{branch}' in node '{name}' isn't a node or function")
-    return {"_kind": "graph", "name": str(spec.get("name") or "graph"), "start": start, "nodes": nodes,
-            "max_steps": max(1, min(int(spec.get("max_steps") or 50), 500))}
+    g = {"_kind": "graph", "name": str(spec.get("name") or "graph"), "start": start, "nodes": nodes,
+         "max_steps": max(1, min(int(spec.get("max_steps") or 50), 500))}
+    _GRAPHS[g["name"]] = g
+    if functions is not None:
+        _GRAPH_FUNCS[g["name"]] = functions
+    return g
 
 
 def _targets(node: dict) -> List[str]:
@@ -836,9 +936,10 @@ def _advance(g: dict, run: Run, current: str, value: Any, state: dict, path: Lis
                 shown = _call(_resolve(node["show"], functions), value, state) if node.get("show") else value
                 gate = {"node": current, "message": _format_prompt(node["human"], value, state), "data": shown}
                 _PAUSED[run.id] = {"graph": g, "run": run, "node": current, "value": value,
-                                   "state": state, "path": path, "functions": functions}
+                                   "state": state, "path": path, "functions": functions, "gate": gate}
                 run.status = "waiting"
                 run.span("gate", current, started=started, decision="waiting")
+                _save_waiting(g, run, current, value, state, path, gate)
                 return result("waiting", value, gate=gate)
             approved, new_value, by = _decision(decision, value)
             run.span("gate", current, ok=approved, started=started,
@@ -888,21 +989,57 @@ def _decision(decision: Any, value: Any) -> Tuple[bool, Any, Optional[str]]:
     return bool(decision), value, None
 
 
-def graph_resume(run_id: Any, decision: Any) -> dict:
-    """Answer a waiting human gate: true / false, or {approve, value, by}."""
-    paused = _PAUSED.pop(str(run_id), None)
-    if paused is None:
-        raise ValueError(f"there's no graph run waiting with id '{run_id}'")
-    run, g = paused["run"], paused["graph"]
-    run.approvals[paused["node"]] = decision
-    paused["path"].pop()                          # the gate node runs again, now with a decision
+def graph_resume(run_id: Any, decision: Any, functions: Optional[Dict[str, Callable]] = None) -> dict:
+    """Answer a waiting human gate: true / false, or {approve, value, by}.
+
+    Works after a restart too: the run is read back from disk, and the graph of the same name
+    that the program defined again is used to carry on."""
+    run_id = str(run_id)
+    paused = _PAUSED.pop(run_id, None)
+    if paused is not None:
+        _claim_waiting(run_id)                    # drop the saved copy
+        run, g, fns = paused["run"], paused["graph"], paused["functions"]
+        node, value, state, path = paused["node"], paused["value"], paused["state"], paused["path"]
+    else:
+        saved = _claim_waiting(run_id) if re.fullmatch(r"[0-9a-f]{6,32}", run_id) else None
+        if saved is None:
+            raise ValueError(f"there's no graph run waiting with id '{run_id}'")
+        g = _GRAPHS.get(saved["graph"])
+        if g is None or saved["node"] not in g["nodes"]:
+            _save_back(saved)
+            raise ValueError(f"run '{run_id}' waits in graph '{saved['graph']}', which this program "
+                             f"hasn't defined. Define it with graph({{name: \"{saved['graph']}\", ...}}) first")
+        functions = functions if functions is not None else _GRAPH_FUNCS.get(saved["graph"])
+        if functions is None:
+            _save_back(saved)
+            raise ValueError("resuming a saved run needs the program's functions")
+        run, fns = Run.restore(saved), functions
+        node, value, state, path = saved["node"], saved["value"], saved["state"], list(saved["path"])
+    run.approvals[node] = decision
+    path.pop()                                    # the gate node runs again, now with a decision
     run.status = "running"
-    return _advance(g, run, paused["node"], paused["value"], paused["state"], paused["path"], paused["functions"])
+    return _advance(g, run, node, value, state, path, fns)
+
+
+def _save_back(saved: dict) -> None:
+    try:
+        _waiting_file(saved["id"]).write_text(json.dumps(saved), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def waiting_gates() -> List[dict]:
-    return [{"run_id": rid, "graph": p["graph"]["name"], "node": p["node"],
-             "message": p["graph"]["nodes"][p["node"]]["human"]} for rid, p in _PAUSED.items()]
+    """Every gate waiting for a person, in this process or saved on disk."""
+    out = {rid: {"run_id": rid, "graph": p["graph"]["name"], "node": p["node"],
+                 "message": p["gate"]["message"], "data": _jsonable(p["gate"]["data"]),
+                 "waiting_since": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(p["run"].started))}
+           for rid, p in _PAUSED.items()}
+    for saved in _saved_waiting():
+        out.setdefault(saved["id"], {"run_id": saved["id"], "graph": saved["graph"], "node": saved["node"],
+                                     "message": (saved.get("gate") or {}).get("message", ""),
+                                     "data": (saved.get("gate") or {}).get("data"),
+                                     "waiting_since": saved.get("saved")})
+    return list(out.values())
 
 
 # ── SDLC: evals, readiness, observability ──────────────────────────────────────
@@ -974,7 +1111,7 @@ def stack_check(target: Any) -> dict:
         add("context", f"{n}: system prompt", h["context"]["system"] or h.get("run"),
             "Give context.system: who the agent is, what it may do, what to refuse")
         tools = _tool_names(h)
-        risky = [t for t in tools if RISKY.search(t)]
+        risky = [t for t in tools if is_risky(t, h.get("risk"))]
         ungated = [t for t in risky if _permission(h, t) == "allow" and t not in h["permissions"]["limits"]]
         add("tools", f"{n}: tools declared", tools or h.get("run"), "List the functions the agent may call in tools")
         add("permissions", f"{n}: risky tools gated", not ungated,
@@ -993,7 +1130,7 @@ def stack_check(target: Any) -> dict:
     for g in graphs:
         actions = [nd["_action"] for nd in g["nodes"].values()]
         add("graph", f"{g['name']}: human gate", "human" in actions or not any(
-            RISKY.search(str(nd.get("run", ""))) for nd in g["nodes"].values()),
+            nd["risky"] if "risky" in nd else is_risky(str(nd.get("run", ""))) for nd in g["nodes"].values()),
             "Add a {human: \"Approve?\"} node before steps that change money, data or the outside world")
         add("graph", f"{g['name']}: error routes",
             all(nd.get("on_error") or nd.get("retries") or nd["_action"] == "human" for nd in g["nodes"].values()),
@@ -1045,7 +1182,7 @@ def metrics(runs: List[dict]) -> dict:
         "tool_errors": sum(1 for s in tools if not s["ok"]),
         "retries": sum(r.get("retries", 0) for r in loops),
         "guardrail_blocks": sum(1 for s in spans if s["type"] == "guardrail" and not s["ok"]),
-        "approvals_waiting": len(_PAUSED) + sum(1 for r in finished if r["status"] == "needs_approval"),
+        "approvals_waiting": len(waiting_gates()) + sum(1 for r in finished if r["status"] == "needs_approval"),
         "fallbacks": sum(1 for s in spans if s["type"] == "model" and s.get("fallback")),
         "by_status": by_status,
     }
@@ -1076,3 +1213,10 @@ def reset() -> None:
     with _RUNS_LOCK:
         _RUNS.clear()
     _PAUSED.clear()
+    _GRAPHS.clear()
+    _GRAPH_FUNCS.clear()
+    for f in _waiting_dir().glob("*.json"):
+        try:
+            f.unlink()
+        except OSError:
+            pass

@@ -328,6 +328,7 @@ class MCNInterpreter:
             "agent_runs":          self._stack_runs,
             "agent_trace":         self._stack_trace,
             "agent_metrics":       self._stack_metrics,
+            "agent_waiting":       self._stack_waiting,
 
             # Agent Toolkit Primitives for AI Coding Agents
             "agent_verify":        self._agent_verify,
@@ -437,7 +438,7 @@ class MCNInterpreter:
 
     def _stack_graph(self, spec: Any) -> Any:
         from .agentic import graph
-        return graph(spec)
+        return graph(spec, self._program_functions())
 
     def _stack_graph_run(self, g: Any, input_value: Any = None, options: Any = None) -> Any:
         from .agentic import graph_run
@@ -445,7 +446,7 @@ class MCNInterpreter:
 
     def _stack_graph_resume(self, run_id: Any, decision: Any = True) -> Any:
         from .agentic import graph_resume
-        return graph_resume(run_id, decision)
+        return graph_resume(run_id, decision, self._program_functions())
 
     def _stack_eval(self, target: Any, cases: Any = None, options: Any = None) -> Any:
         from .agentic import agent_eval
@@ -462,6 +463,11 @@ class MCNInterpreter:
     def _stack_trace(self, run_id: Any) -> Any:
         from .agentic import agent_trace
         return agent_trace(run_id)
+
+    def _stack_waiting(self) -> Any:
+        """agent_waiting() — every human gate waiting for a decision, to show in your app."""
+        from .agentic import waiting_gates
+        return waiting_gates()
 
     def _stack_metrics(self) -> Any:
         from .agentic import agent_metrics

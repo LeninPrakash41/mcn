@@ -96,6 +96,8 @@ var support = harness({model: {name: "claude-opus-5-5", fallback: ["claude-sonne
         return {success: r.ok, reply: r.reply, needs_approval: r.needs_approval}
 // graph({start, nodes: {name: {run|agent+prompt|loop|parallel|human|route, next, on_error, retries}}}),
 // graph_run(g, input) → {status: done|waiting|rejected|failed, gate, run_id}; graph_resume(run_id, true)
+// waiting runs survive restarts (saved to disk; name the graph); agent_waiting() lists gates for an approvals page
+// tools: [{name: "tidy_rows", risky: true}] when a risky tool's name doesn't say so
 // agent_eval(target, [{input, expect}], {min_pass: 0.9}) in a test block; agent_metrics() for a health endpoint
 
 ## Analytics & Reporting (use analytics)

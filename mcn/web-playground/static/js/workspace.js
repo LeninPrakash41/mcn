@@ -971,6 +971,7 @@ async function runActiveFile() {
       refreshIoTSimulator()
       refreshAIInspector()
     }
+    if (typeof refreshAgents === 'function') refreshAgents({ quiet: true })
   } catch (e) {
     appendLog('error', '✗ Execution failed: ' + e.message)
     setStatus('Error', 'err')

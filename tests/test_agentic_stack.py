@@ -307,3 +307,87 @@ log("runs " + str(len(agent_runs())))
     # draft fails on its first call (no retries on the node), so the resumed run fails with a clear error
     assert "resumed failed" in out
     assert "score " in out and "runs " in out
+
+
+# ── Waiting gates survive a restart; risky tools can be marked ─────────────────
+
+RESTART_PROGRAM = '''
+function draft(ticket)
+    return "Refund approved for " + ticket
+
+function send(reply)
+    return {sent: reply}
+
+var flow = graph({
+    name: "refunds",
+    start: "draft",
+    nodes: {
+        draft: {run: "draft", next: "approve"},
+        approve: {human: "Send this?", next: "send"},
+        send: {run: "send"}
+    }
+})
+'''
+
+
+def test_waiting_gate_survives_a_restart():
+    _, _ = run_mcn(RESTART_PROGRAM + '\nvar r = graph_run(flow, "order 42")\nlog(r.run_id)')
+    waiting = agentic.waiting_gates()
+    assert len(waiting) == 1 and waiting[0]["message"] == "Send this?"
+    run_id = waiting[0]["run_id"]
+    assert waiting[0]["data"] == "Refund approved for order 42"
+
+    # The service restarts: memory is gone, the program defines its graph again
+    agentic._PAUSED.clear()
+    agentic._GRAPHS.clear()
+    with agentic._RUNS_LOCK:
+        agentic._RUNS.clear()
+    assert [w["run_id"] for w in agentic.waiting_gates()] == [run_id]
+
+    _, out = run_mcn(RESTART_PROGRAM + f'\nvar done = graph_resume("{run_id}", {{approve: true, by: "sam"}})'
+                     '\necho done.status + "|" + done.output.sent + "|" + str(len(agent_waiting()))')
+    assert "done|Refund approved for order 42|0" in out
+    trace = agent_trace(run_id)
+    gates = [s["decision"] for s in trace["spans"] if s["type"] == "gate"]
+    assert gates == ["waiting", "approved"] and trace["status"] == "done"
+    with pytest.raises(ValueError, match="no graph run waiting"):
+        graph_resume(run_id, True, {})             # a gate is answered once
+
+
+def test_saved_run_needs_its_graph():
+    run_mcn(RESTART_PROGRAM + '\nvar r = graph_run(flow, "order 7")')
+    run_id = agentic.waiting_gates()[0]["run_id"]
+    agentic._PAUSED.clear()
+    agentic._GRAPHS.clear()
+    with pytest.raises(ValueError, match="hasn't defined"):
+        graph_resume(run_id, True, {})
+    assert agentic.waiting_gates()[0]["run_id"] == run_id    # still waiting, not lost
+
+
+def test_risky_tools_can_be_marked():
+    quiet_name = harness({"tools": [{"name": "tidy_rows", "risky": True}, "lookup"], "context": "x",
+                          "model": {"fallback": ["m"]}})
+    assert "tidy_rows" in " ".join(stack_check(quiet_name)["todo"])
+    assert quiet_name["tools"][0] == {"name": "tidy_rows"}    # the mark isn't sent to the model
+    by_list = harness({"tools": ["nuke"], "permissions": {"risky": ["nuke"]}})
+    assert "nuke" in " ".join(stack_check(by_list)["todo"])
+    not_risky = harness({"tools": [{"name": "update_avatar", "risky": False}]})
+    assert "risky tools gated" not in " ".join(stack_check(not_risky)["todo"])
+    with pytest.raises(ValueError, match="isn't in tools"):
+        harness({"tools": ["a"], "permissions": {"risky": ["b"]}})
+    g = graph({"nodes": {"wipe": {"run": "tidy", "risky": True}}})
+    assert any("human" in t for t in stack_check(g)["todo"])
+
+
+def test_studio_agents_panel_api():
+    from tests.playground_app import load
+    _, client = load()
+    client.post("/api/execute", json={"code": RESTART_PROGRAM + '\nvar r = graph_run(flow, "order 5")'})
+    d = client.get("/api/agents").get_json()
+    assert d["success"] and len(d["waiting"]) == 1 and d["runs"][0]["status"] == "waiting"
+    run_id = d["waiting"][0]["run_id"]
+    assert client.get(f"/api/agents/runs/{run_id}").get_json()["run"]["kind"] == "graph"
+    r = client.post(f"/api/agents/waiting/{run_id}", json={"approve": False}).get_json()
+    assert r["success"] and r["status"] == "rejected"
+    assert client.get("/api/agents").get_json()["waiting"] == []
+    assert client.post(f"/api/agents/waiting/{run_id}", json={"approve": True}).status_code == 409

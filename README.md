@@ -780,7 +780,7 @@ var result = loop(support, "Order 42 arrived broken", {plan: true, validate: {mi
 log(result.stopped_by)
 ```
 
-`graph({nodes})` connects functions, agents, loops, parallel branches and `human` approval gates (`graph_run` pauses with `status: "waiting"`, `graph_resume` continues). `agent_eval()` in a `test` block gates releases on quality, `stack_check()` and `mcn stack check --min-score 90` score readiness, and `mcn stack runs | trace | metrics` show what agents did. See [the Agentic Engineering Stack](website/docs/pages/guide/agentic-stack.md).
+`graph({nodes})` connects functions, agents, loops, parallel branches and `human` approval gates (`graph_run` pauses with `status: "waiting"`, `graph_resume` continues). `agent_eval()` in a `test` block gates releases on quality, `stack_check()` and `mcn stack check --min-score 90` score readiness, and `mcn stack runs | trace | metrics` (or Studio's **Agent runs** tab, with Approve and Reject for waiting steps) show what agents did. Waiting runs survive restarts. See [the Agentic Engineering Stack](website/docs/pages/guide/agentic-stack.md).
 
 ## IoT & Hardware
 
